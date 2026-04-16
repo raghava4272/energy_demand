@@ -1,0 +1,1935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EnergyVision 3D — BDG2 Building Energy Forecasting</title>
+  <meta name="description" content="Real-time 3D building energy demand forecasting, rooftop solar generation estimates, and Bayesian uncertainty intervals for BDG2 sites on an interactive CesiumJS globe." />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- CesiumJS 1.114 -->
+  <script>window.CESIUM_BASE_URL = 'https://cesium.com/downloads/cesiumjs/releases/1.114/Build/Cesium/';</script>
+  <link rel="stylesheet" href="https://cesium.com/downloads/cesiumjs/releases/1.114/Build/Cesium/Widgets/widgets.css" />
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.114/Build/Cesium/Cesium.js"></script>
+
+  <style>
+    /* ════════════════════════════════════════════════════════════
+       DESIGN TOKENS
+    ════════════════════════════════════════════════════════════ */
+    :root {
+      --bg:          #080d14;
+      --panel:       #0d1520;
+      --panel2:      #111d2d;
+      --border:      #1a2d45;
+      --border2:     #243850;
+      --accent:      #00c8b4;
+      --accent-dim:  rgba(0,200,180,.15);
+      --amber:       #f5a623;
+      --amber-dim:   rgba(245,166,35,.15);
+      --danger:      #ff4d6a;
+      --success:     #3dffa0;
+      --muted:       #4a6080;
+      --text:        #c8d8e8;
+      --text-bright: #e8f4ff;
+      --mono:        'JetBrains Mono', monospace;
+      --sans:        'Space Grotesk', sans-serif;
+      --radius:      8px;
+      --radius-lg:   14px;
+      --header-h:    52px;
+      --sidebar-w:   340px;
+      --status-h:    30px;
+      --popup-w:     420px;
+      --transition:  0.2s ease;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%; width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      overflow: hidden;
+    }
+
+    /* ════════════════════════════════════════════════════════════
+       LOADING SCREEN
+    ════════════════════════════════════════════════════════════ */
+    #loading-screen {
+      position: fixed; inset: 0; z-index: 9999;
+      background: var(--bg);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 24px;
+      transition: opacity 0.6s ease;
+    }
+    #loading-screen.fade-out { opacity: 0; pointer-events: none; }
+
+    .loading-icon {
+      font-size: 56px;
+      animation: pulse-glow 1.5s ease-in-out infinite;
+      filter: drop-shadow(0 0 20px var(--accent));
+    }
+    @keyframes pulse-glow {
+      0%,100% { transform: scale(1);   filter: drop-shadow(0 0 20px var(--accent)); }
+      50%      { transform: scale(1.1); filter: drop-shadow(0 0 36px var(--accent)); }
+    }
+    .loading-title {
+      font-size: 32px; font-weight: 700;
+      background: linear-gradient(135deg, var(--accent), #00e5d0, var(--amber));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      letter-spacing: -0.5px;
+    }
+    .loading-subtitle {
+      color: var(--muted); font-family: var(--mono); font-size: 11px;
+      letter-spacing: 1px; text-transform: uppercase;
+    }
+    .loading-bar-track {
+      width: 320px; height: 3px;
+      background: var(--border);
+      border-radius: 99px; overflow: hidden;
+    }
+    .loading-bar-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--amber));
+      border-radius: 99px;
+      transition: width 0.4s ease;
+    }
+    #loading-msg {
+      color: var(--muted); font-size: 12px; height: 16px;
+      font-family: var(--mono);
+    }
+
+    /* ════════════════════════════════════════════════════════════
+       LAYOUT SHELL
+    ════════════════════════════════════════════════════════════ */
+    #app {
+      display: flex; flex-direction: column;
+      height: 100vh; width: 100vw;
+    }
+
+    /* ── Header ─────────────────────────────────────────────── */
+    #header {
+      height: var(--header-h); flex-shrink: 0;
+      background: linear-gradient(90deg, #060c14 0%, #0b1825 100%);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center;
+      padding: 0 20px; gap: 12px;
+      z-index: 100;
+    }
+    .logo {
+      font-size: 20px; font-weight: 700; letter-spacing: -0.3px;
+      color: var(--text-bright); display: flex; align-items: center; gap: 6px;
+    }
+    .logo .bolt { color: var(--amber); }
+    .logo .accent { color: var(--accent); }
+    .header-subtitle {
+      flex: 1;
+      font-family: var(--mono); font-size: 10px;
+      color: var(--muted); letter-spacing: 0.5px;
+    }
+    .header-chips { display: flex; gap: 8px; }
+    .chip {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 3px 10px;
+      font-family: var(--mono); font-size: 10px;
+      color: var(--accent); letter-spacing: 0.5px;
+      white-space: nowrap;
+    }
+
+    /* ── Main content ────────────────────────────────────────── */
+    #main-content {
+      flex: 1; display: flex;
+      overflow: hidden; position: relative;
+    }
+
+    /* ── Sidebar ─────────────────────────────────────────────── */
+    #sidebar {
+      width: var(--sidebar-w); flex-shrink: 0;
+      height: 100%;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      overflow-y: auto; overflow-x: hidden;
+      display: flex; flex-direction: column;
+      z-index: 50;
+    }
+    #sidebar::-webkit-scrollbar { width: 4px; }
+    #sidebar::-webkit-scrollbar-track { background: transparent; }
+    #sidebar::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 4px; }
+
+    .panel-section {
+      border-bottom: 1px solid var(--border);
+      padding: 14px 16px;
+    }
+    .panel-section h3 {
+      font-size: 10px; font-weight: 600; letter-spacing: 1.2px;
+      text-transform: uppercase; color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    /* Mode buttons */
+    .mode-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 6px; margin-bottom: 10px;
+    }
+    .mode-btn {
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 8px 6px;
+      color: var(--text); font-family: var(--sans);
+      font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: all var(--transition); text-align: center;
+    }
+    .mode-btn:hover  { border-color: var(--accent); color: var(--accent); }
+    .mode-btn.active {
+      background: var(--accent-dim);
+      border-color: var(--accent); color: var(--accent); font-weight: 600;
+    }
+
+    /* Toggle switches */
+    .toggle-row { display: flex; align-items: center; gap: 10px; margin-top: 7px; }
+    .toggle-label-text { font-size: 11px; color: var(--text); }
+    .toggle-switch {
+      position: relative; display: inline-block;
+      width: 34px; height: 18px; flex-shrink: 0;
+    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: var(--border2); border-radius: 99px;
+      transition: var(--transition);
+    }
+    .toggle-slider:before {
+      content: '';
+      position: absolute; width: 12px; height: 12px;
+      bottom: 3px; left: 3px;
+      background: var(--muted);
+      border-radius: 50%; transition: var(--transition);
+    }
+    .toggle-switch input:checked + .toggle-slider { background: var(--accent-dim); border: 1px solid var(--accent); }
+    .toggle-switch input:checked + .toggle-slider:before {
+      transform: translateX(16px); background: var(--accent);
+    }
+
+    /* Site filter */
+    select {
+      width: 100%; padding: 8px 10px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: var(--radius); color: var(--text);
+      font-family: var(--sans); font-size: 12px; cursor: pointer;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%234a6080'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 10px center;
+    }
+    select:focus { outline: none; border-color: var(--accent); }
+
+    /* Building types */
+    #building-types-list {
+      display: flex; flex-direction: column; gap: 4px;
+      max-height: 180px; overflow-y: auto;
+    }
+    #building-types-list::-webkit-scrollbar { width: 3px; }
+    #building-types-list::-webkit-scrollbar-thumb { background: var(--border2); }
+    .type-row {
+      display: flex; align-items: center; gap: 8px;
+      padding: 4px 6px; border-radius: 6px; cursor: pointer;
+      transition: background var(--transition);
+    }
+    .type-row:hover { background: var(--panel2); }
+    .type-dot {
+      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    }
+    .type-label {
+      flex: 1; font-size: 11px; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .type-count { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+    .type-check { width: 13px; height: 13px; accent-color: var(--accent); flex-shrink: 0; }
+
+    /* Weather inputs */
+    .collapsible-header {
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; user-select: none;
+    }
+    .collapse-icon { color: var(--muted); transition: transform var(--transition); font-size: 10px; }
+    .collapsed .collapse-icon { transform: rotate(-90deg); }
+    .collapsible-content {
+      overflow: hidden;
+      transition: max-height 0.3s ease, opacity 0.3s ease;
+      max-height: 2000px; opacity: 1;
+    }
+    .collapsible-content.collapsed { max-height: 0; opacity: 0; }
+
+    .input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+    .input-group { display: flex; flex-direction: column; gap: 3px; }
+    .input-group.full { grid-column: 1 / -1; }
+    .input-group label { font-size: 10px; color: var(--muted); font-weight: 500; }
+    .input-group input[type="number"],
+    .input-group input[type="datetime-local"] {
+      padding: 6px 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text);
+      font-family: var(--mono); font-size: 11px; width: 100%;
+    }
+    .input-group input:focus {
+      outline: none; border-color: var(--accent);
+    }
+    .input-section-label {
+      font-size: 10px; font-weight: 600; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--amber);
+      margin: 10px 0 4px;
+    }
+    .daytime-toggle {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 6px; cursor: pointer;
+    }
+    #is-daytime-val {
+      font-family: var(--mono); font-size: 11px; color: var(--accent);
+    }
+
+    .primary-btn {
+      width: 100%; margin-top: 12px; padding: 10px;
+      background: linear-gradient(135deg, var(--accent), #00a898);
+      border: none; border-radius: var(--radius);
+      color: #061018; font-family: var(--sans);
+      font-size: 13px; font-weight: 700; cursor: pointer;
+      letter-spacing: 0.3px;
+      transition: all var(--transition);
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .primary-btn:hover { filter: brightness(1.1); transform: translateY(-1px); }
+    .primary-btn:active { transform: translateY(0); }
+    .primary-btn.loading { opacity: 0.7; pointer-events: none; }
+
+    .spinner {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(0,0,0,0.3);
+      border-top-color: #061018;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      display: none;
+    }
+    .primary-btn.loading .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+
+    /* Summary stats */
+    .stats-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .stat-card {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+    }
+    .stat-label { font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+    .stat-value {
+      font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--accent);
+    }
+    .stat-unit { font-size: 9px; color: var(--muted); }
+
+    /* ── Globe ───────────────────────────────────────────────── */
+    #cesium-container {
+      flex: 1; height: 100%; position: relative;
+    }
+    #cesium-container .cesium-widget,
+    #cesium-container .cesium-widget canvas {
+      width: 100% !important; height: 100% !important;
+    }
+    /* Hide Cesium copyright logo / credit */
+    .cesium-credit-logoContainer,
+    .cesium-credit-textContainer { display: none !important; }
+
+    /* ── Popup panel ─────────────────────────────────────────── */
+    #popup-panel {
+      position: absolute; top: 0; right: -460px;
+      width: var(--popup-w); height: 100%;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      overflow-y: auto; z-index: 60;
+      transition: right 0.22s cubic-bezier(.4,0,.2,1);
+      display: flex; flex-direction: column;
+    }
+    #popup-panel::-webkit-scrollbar { width: 4px; }
+    #popup-panel::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 4px; }
+    #popup-panel.open { right: 0; }
+
+    .popup-header {
+      padding: 16px 16px 12px;
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0;
+      background: var(--panel); z-index: 10;
+    }
+    .popup-close {
+      position: absolute; top: 12px; right: 12px;
+      width: 26px; height: 26px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 50%; color: var(--muted);
+      font-size: 14px; cursor: pointer; line-height: 1;
+      transition: all var(--transition);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .popup-close:hover { border-color: var(--danger); color: var(--danger); }
+    .popup-bid {
+      font-family: var(--mono); font-size: 13px; font-weight: 600;
+      color: var(--accent); margin-bottom: 4px;
+    }
+    .popup-type { font-size: 11px; color: var(--text); margin-bottom: 6px; }
+    .site-badge {
+      display: inline-block; padding: 2px 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 99px; font-family: var(--mono);
+      font-size: 10px; color: var(--amber);
+    }
+
+    .popup-section { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+    .popup-section-title {
+      font-size: 10px; font-weight: 600; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+    }
+    .popup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .popup-field { }
+    .popup-field-label { font-size: 10px; color: var(--muted); }
+    .popup-field-value { font-family: var(--mono); font-size: 12px; color: var(--text-bright); }
+
+    .pred-table { width: 100%; border-collapse: collapse; }
+    .pred-table td { padding: 4px 0; font-size: 12px; }
+    .pred-table .pred-name { color: var(--muted); }
+    .pred-table .pred-val {
+      text-align: right; font-family: var(--mono); font-weight: 600; color: var(--text-bright);
+    }
+    .pred-table tr.demand-row .pred-name,
+    .pred-table tr.demand-row .pred-val { color: var(--amber); }
+    .pred-table tr.demand-row { background: var(--amber-dim); border-radius: 4px; }
+    .pred-table tr.demand-row td { padding: 5px 6px; }
+
+    /* Uncertainty bar */
+    .unc-bar-track {
+      position: relative; width: 100%; height: 22px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 6px; margin: 6px 0; overflow: visible;
+    }
+    .unc-bar-fill {
+      position: absolute; height: 100%;
+      background: rgba(245,166,35,.25);
+      border: 1px solid var(--amber); border-radius: 4px;
+    }
+    .unc-bar-point {
+      position: absolute; top: -4px;
+      width: 10px; height: 30px;
+      background: var(--amber);
+      border-radius: 3px;
+      transform: translateX(-50%);
+      box-shadow: 0 0 8px var(--amber);
+    }
+    .unc-labels {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: 10px; color: var(--muted);
+    }
+
+    /* Net badge */
+    .net-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 14px; border-radius: var(--radius);
+      font-family: var(--mono); font-size: 13px; font-weight: 600;
+      margin-top: 4px;
+    }
+    .net-badge.surplus { background: rgba(61,255,160,.15); border: 1px solid var(--success); color: var(--success); }
+    .net-badge.consumer { background: rgba(255,77,106,.12); border: 1px solid var(--danger);  color: var(--danger); }
+
+    .popup-coords {
+      padding: 10px 16px; font-family: var(--mono);
+      font-size: 10px; color: var(--muted);
+    }
+
+    /* ── Tooltip ─────────────────────────────────────────────── */
+    #tooltip {
+      position: fixed; pointer-events: none; z-index: 200;
+      background: rgba(13,21,32,.95);
+      border: 1px solid var(--border2);
+      border-radius: var(--radius); padding: 8px 12px;
+      font-size: 12px; min-width: 160px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5);
+      opacity: 0; transition: opacity 0.15s ease;
+      backdrop-filter: blur(8px);
+    }
+    #tooltip.visible { opacity: 1; }
+    .tt-bid { font-family: var(--mono); font-size: 11px; color: var(--accent); margin-bottom: 3px; }
+    .tt-type { font-size: 10px; color: var(--muted); margin-bottom: 6px; }
+    .tt-row { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; }
+    .tt-label { color: var(--muted); }
+    .tt-val-demand { font-family: var(--mono); color: var(--amber); }
+    .tt-val-solar  { font-family: var(--mono); color: var(--success); }
+
+    /* ── Status bar ──────────────────────────────────────────── */
+    #status-bar {
+      position: absolute; bottom: 0; left: var(--sidebar-w); right: 0;
+      height: var(--status-h);
+      background: rgba(8,13,20,.85);
+      border-top: 1px solid var(--border);
+      display: flex; align-items: center;
+      padding: 0 14px; gap: 20px;
+      font-family: var(--mono); font-size: 10px; color: var(--muted);
+      z-index: 50; backdrop-filter: blur(4px);
+    }
+    #status-mode { color: var(--accent); letter-spacing: 0.3px; }
+    #status-coords { flex: 1; text-align: center; }
+    #status-brand { opacity: 0.5; }
+
+    /* ── Warning banner ──────────────────────────────────────── */
+    #warn-banner {
+      position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+      background: rgba(245,166,35,.15); border: 1px solid var(--amber);
+      border-radius: var(--radius); padding: 6px 16px;
+      font-size: 11px; color: var(--amber); z-index: 300;
+      display: none; white-space: nowrap;
+    }
+    #warn-banner.show { display: block; }
+
+    /* ── Building selector ─────────────────────────────────────── */
+    #building-select {
+      width: 100%; padding: 8px 10px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: var(--radius); color: var(--text);
+      font-family: var(--sans); font-size: 12px; cursor: pointer;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%234a6080'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 10px center;
+    }
+    #building-select:focus { outline: none; border-color: var(--accent); }
+    .building-meta {
+      margin-top: 8px; padding: 8px 10px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: var(--radius); font-size: 11px;
+      display: none;
+    }
+    .building-meta.show { display: block; }
+    .bm-row { display: flex; justify-content: space-between; padding: 2px 0; }
+    .bm-label { color: var(--muted); }
+    .bm-value { font-family: var(--mono); color: var(--text-bright); font-size: 11px; }
+
+    /* ── Time Controls ─────────────────────────────────────────── */
+    .time-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px;
+    }
+    .time-grid select, .time-grid input[type="number"] {
+      width: 100%; padding: 6px 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text);
+      font-family: var(--mono); font-size: 11px;
+      appearance: none;
+    }
+    .time-grid select:focus, .time-grid input[type="number"]:focus {
+      outline: none; border-color: var(--accent);
+    }
+
+    /* ── Results Panel ─────────────────────────────────────────── */
+    #results-panel {
+      display: none; margin-top: 14px;
+      border: 1px solid var(--border); border-radius: var(--radius-lg);
+      overflow: hidden;
+      animation: fadeSlideIn 0.35s ease;
+    }
+    #results-panel.show { display: block; }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .result-header {
+      padding: 10px 14px;
+      background: linear-gradient(135deg, rgba(0,200,180,0.1), rgba(245,166,35,0.05));
+      border-bottom: 1px solid var(--border);
+      font-size: 10px; font-weight: 600; letter-spacing: 1.2px;
+      text-transform: uppercase; color: var(--accent);
+    }
+    .result-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .result-row:last-child { border-bottom: none; }
+    .result-row.highlight {
+      background: rgba(245,166,35,0.08);
+    }
+    .result-label {
+      font-size: 12px; color: var(--text);
+      display: flex; align-items: center; gap: 6px;
+    }
+    .result-label .r-icon { font-size: 14px; }
+    .result-value {
+      font-family: var(--mono); font-size: 14px; font-weight: 600;
+      color: var(--text-bright);
+    }
+    .result-value.demand { color: var(--amber); }
+    .result-value.solar  { color: var(--success); }
+    .result-value.unc    { color: var(--amber); font-size: 12px; }
+
+    .result-sub {
+      padding: 4px 14px 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px; color: var(--muted);
+      display: flex; justify-content: space-between;
+    }
+    .result-sub .sub-label { color: var(--muted); }
+    .result-sub .sub-value { font-family: var(--mono); color: var(--text); }
+
+    /* Uncertainty mini-bar in results */
+    .unc-mini-track {
+      width: 100%; height: 8px;
+      background: var(--panel2); border: 1px solid var(--border);
+      border-radius: 99px; margin: 6px 0 2px; position: relative;
+      overflow: hidden;
+    }
+    .unc-mini-fill {
+      position: absolute; height: 100%;
+      background: linear-gradient(90deg, rgba(245,166,35,0.3), rgba(245,166,35,0.6));
+      border-radius: 99px;
+    }
+    .unc-mini-labels {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: 9px; color: var(--muted);
+    }
+
+    /* Net demand badge in results */
+    .net-result-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 12px; border-radius: var(--radius);
+      font-family: var(--mono); font-size: 13px; font-weight: 600;
+    }
+    .net-result-badge.surplus {
+      background: rgba(61,255,160,.12); border: 1px solid var(--success); color: var(--success);
+    }
+    .net-result-badge.consumer {
+      background: rgba(255,77,106,.10); border: 1px solid var(--danger); color: var(--danger);
+    }
+
+    /* Cesium tweaks */
+    .cesium-widget-credits { display: none !important; }
+  </style>
+</head>
+<body>
+
+<!-- ────────────────────────────────────────────────────────────
+     LOADING SCREEN
+──────────────────────────────────────────────────────────── -->
+<div id="loading-screen">
+  <div class="loading-icon">⚡</div>
+  <div class="loading-title">EnergyVision 3D</div>
+  <div class="loading-subtitle">BDG2 · ANN Deep Learning · Conformal Prediction</div>
+  <div class="loading-bar-track">
+    <div class="loading-bar-fill" id="loading-bar"></div>
+  </div>
+  <div id="loading-msg">Initialising viewer…</div>
+</div>
+
+<!-- ────────────────────────────────────────────────────────────
+     APP SHELL
+──────────────────────────────────────────────────────────── -->
+<div id="app">
+
+  <!-- HEADER -->
+  <header id="header">
+    <div class="logo">
+      <span class="bolt">⚡</span>
+      Energy<span class="accent">Vision</span>
+    </div>
+    <div class="header-subtitle">
+      
+    </div>
+    <div class="header-chips">
+      <span class="chip" id="chip-sites">SITES 5</span>
+      <span class="chip" id="chip-buildings">BUILDINGS —</span>
+      <span class="chip" id="chip-visible">VISIBLE —</span>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <div id="main-content">
+
+    <!-- ── SIDEBAR ── -->
+    <aside id="sidebar">
+
+      <!-- 1. Time Input -->
+      <div class="panel-section" id="time-panel">
+        <h3>Time Input</h3>
+        <div class="time-grid">
+          <div class="input-group">
+            <label>Hour (0–23)</label>
+            <select id="t-hour"></select>
+          </div>
+          <div class="input-group">
+            <label>Day (1–31)</label>
+            <input type="number" id="t-day" value="15" min="1" max="31" />
+          </div>
+          <div class="input-group">
+            <label>Month</label>
+            <select id="t-month">
+              <option value="1">January</option>
+              <option value="2">February</option>
+              <option value="3">March</option>
+              <option value="4">April</option>
+              <option value="5">May</option>
+              <option value="6" selected>June</option>
+              <option value="7">July</option>
+              <option value="8">August</option>
+              <option value="9">September</option>
+              <option value="10">October</option>
+              <option value="11">November</option>
+              <option value="12">December</option>
+            </select>
+          </div>
+          <div class="input-group">
+            <label>Year</label>
+            <input type="number" id="t-year" value="2016" min="2000" max="2030" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Site Filter -->
+      <div class="panel-section">
+        <h3>Site Filter</h3>
+        <select id="site-select">
+          <option value="Rat">Rat Site — 282 buildings</option>
+          <option value="Hog">Hog Site — 152 buildings</option>
+          <option value="Lamb">Lamb Site — 145 buildings</option>
+          <option value="Fox">Fox Site — 135 buildings</option>
+          <option value="Bull">Bull Site — 123 buildings</option>
+        </select>
+      </div>
+
+      <!-- 3. Building Selector -->
+      <div class="panel-section">
+        <h3>Building</h3>
+        <select id="building-select">
+          <option value="">— Select a building —</option>
+        </select>
+        <div class="building-meta" id="building-meta">
+          <div class="bm-row"><span class="bm-label">Type</span><span class="bm-value" id="bm-type">—</span></div>
+          <div class="bm-row"><span class="bm-label">Area</span><span class="bm-value" id="bm-sqm">—</span></div>
+          <div class="bm-row"><span class="bm-label">Floors</span><span class="bm-value" id="bm-floors">—</span></div>
+          <div class="bm-row"><span class="bm-label">Year Built</span><span class="bm-value" id="bm-year">—</span></div>
+        </div>
+      </div>
+
+      <!-- 4. Weather Input -->
+      <div class="panel-section" id="weather-section">
+        <h3 class="collapsible-header" id="weather-toggle">
+          Weather Input <span class="collapse-icon" id="weather-icon">▼</span>
+        </h3>
+        <div class="collapsible-content" id="weather-content">
+          <div class="input-grid">
+            <div class="input-group">
+              <label>Temperature (°C)</label>
+              <input type="number" id="w-temp" value="15" step="0.5" />
+            </div>
+            <div class="input-group">
+              <label>Cloud Coverage (oktas)</label>
+              <input type="number" id="w-cloud" value="3" min="0" max="9" step="1" />
+            </div>
+            <div class="input-group">
+              <label>Dew Point (°C)</label>
+              <input type="number" id="w-dew" value="10" step="0.5" />
+            </div>
+            <div class="input-group">
+              <label>Wind Speed (m/s)</label>
+              <input type="number" id="w-wind" value="3" min="0" step="0.5" />
+            </div>
+            <div class="input-group">
+              <label>Wind Direction (°)</label>
+              <input type="number" id="w-wdir" value="180" min="0" max="360" step="5" />
+            </div>
+            <div class="input-group">
+              <label>Precip (mm/hr)</label>
+              <input type="number" id="w-precip" value="0" min="0" step="0.1" />
+            </div>
+            <div class="input-group full">
+              <label>Sea Level Pressure (hPa)</label>
+              <input type="number" id="w-pressure" value="1013" step="0.5" />
+            </div>
+          </div>
+
+          <div class="input-section-label">Solar Radiation</div>
+          <div class="input-grid">
+            <div class="input-group">
+              <label>GHI (W/m²)</label>
+              <input type="number" id="s-ghi" value="400" min="0" step="10" />
+            </div>
+            <div class="input-group">
+              <label>DNI (W/m²)</label>
+              <input type="number" id="s-dni" value="300" min="0" step="10" />
+            </div>
+            <div class="input-group">
+              <label>DHI (W/m²)</label>
+              <input type="number" id="s-dhi" value="100" min="0" step="10" />
+            </div>
+            <div class="input-group">
+              <label>NSRDB Temp (°C)</label>
+              <input type="number" id="s-temp" value="15" step="0.5" />
+            </div>
+            <div class="input-group">
+              <label>NSRDB Wind (m/s)</label>
+              <input type="number" id="s-wind" value="3" min="0" step="0.5" />
+            </div>
+            <div class="input-group">
+              <label>Daytime</label>
+              <div class="daytime-toggle" id="daytime-toggle">
+                ☀ <span id="is-daytime-val">YES</span>
+              </div>
+            </div>
+          </div>
+
+
+
+          <button class="primary-btn" id="run-btn">
+            <div class="spinner" id="run-spinner"></div>
+            <span id="run-btn-text">▶ Run Prediction</span>
+          </button>
+
+          <!-- Results Panel (hidden until prediction runs) -->
+          <div id="results-panel">
+            <div class="result-header">⚡ Prediction Results</div>
+
+            <!-- Energy Demand -->
+            <div class="result-row highlight">
+              <span class="result-label"><span class="r-icon">⚡</span> Energy Demand</span>
+              <span class="result-value demand" id="res-demand">—</span>
+            </div>
+            <div class="result-sub">
+              <span><span class="sub-label">ANN (0.55):</span> <span class="sub-value" id="res-ann">—</span></span>
+              <span><span class="sub-label">XGB (0.45):</span> <span class="sub-value" id="res-xgb">—</span></span>
+            </div>
+
+            <!-- Solar -->
+            <div class="result-row">
+              <span class="result-label"><span class="r-icon">☀</span> Solar Generation</span>
+              <span class="result-value solar" id="res-solar">—</span>
+            </div>
+
+            <!-- Uncertainty -->
+            <div class="result-row">
+              <span class="result-label"><span class="r-icon">〰</span> Uncertainty (80% CI)</span>
+              <span class="result-value unc" id="res-unc-range">—</span>
+            </div>
+            <div style="padding: 2px 14px 10px;">
+              <div class="unc-mini-track">
+                <div class="unc-mini-fill" id="res-unc-fill"></div>
+              </div>
+              <div class="unc-mini-labels">
+                <span id="res-unc-lower">—</span>
+                <span id="res-unc-width">± —</span>
+                <span id="res-unc-upper">—</span>
+              </div>
+            </div>
+
+            <!-- Net Demand -->
+            <div class="result-row">
+              <span class="result-label"><span class="r-icon">⚖</span> Net Demand</span>
+              <span id="res-net-badge">—</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+
+    </aside><!-- /sidebar -->
+
+    <!-- ── GLOBE ── -->
+    <div id="cesium-container"></div>
+
+    <!-- ── POPUP ── -->
+    <div id="popup-panel">
+      <div class="popup-header">
+        <button class="popup-close" id="popup-close">✕</button>
+        <div class="popup-bid" id="popup-bid">—</div>
+        <div class="popup-type" id="popup-type">—</div>
+        <span class="site-badge" id="popup-site">—</span>
+      </div>
+
+      <div class="popup-section">
+        <div class="popup-section-title">Physical</div>
+        <div class="popup-grid">
+          <div class="popup-field">
+            <div class="popup-field-label">Height</div>
+            <div class="popup-field-value" id="pf-height">—</div>
+          </div>
+          <div class="popup-field">
+            <div class="popup-field-label">Floors</div>
+            <div class="popup-field-value" id="pf-floors">—</div>
+          </div>
+          <div class="popup-field">
+            <div class="popup-field-label">Roof Area (m²)</div>
+            <div class="popup-field-value" id="pf-roof">—</div>
+          </div>
+          <div class="popup-field">
+            <div class="popup-field-label">Year Built</div>
+            <div class="popup-field-value" id="pf-year">—</div>
+          </div>
+          <div class="popup-field">
+            <div class="popup-field-label">PV Coverage (m²)</div>
+            <div class="popup-field-value" id="pf-pv">—</div>
+          </div>
+          <div class="popup-field">
+            <div class="popup-field-label">Suitability</div>
+            <div class="popup-field-value" id="pf-suit">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="popup-section">
+        <div class="popup-section-title">Demand Predictions</div>
+        <table class="pred-table">
+          <tr>
+            <td class="pred-name">ANN prediction</td>
+            <td class="pred-val" id="pp-ann">—</td>
+          </tr>
+          <tr>
+            <td class="pred-name">XGBoost prediction</td>
+            <td class="pred-val" id="pp-xgb">—</td>
+          </tr>
+          <tr class="demand-row">
+            <td class="pred-name">ANN Model Output</td>
+            <td class="pred-val" id="pp-demand">—</td>
+          </tr>
+        </table>
+      </div>
+
+      <div class="popup-section">
+        <div class="popup-section-title">Uncertainty (80 % CI)</div>
+        <div class="unc-bar-track" id="unc-bar-track">
+          <div class="unc-bar-fill" id="unc-fill"></div>
+          <div class="unc-bar-point" id="unc-point"></div>
+        </div>
+        <div class="unc-labels">
+          <span id="unc-lower">—</span>
+          <span id="unc-width">±—</span>
+          <span id="unc-upper">—</span>
+        </div>
+      </div>
+
+      <div class="popup-section">
+        <div class="popup-section-title">Solar Generation</div>
+        <table class="pred-table">
+          <tr>
+            <td class="pred-name">Solar output</td>
+            <td class="pred-val" style="color:var(--success)" id="pp-solar">—</td>
+          </tr>
+        </table>
+      </div>
+
+      <div class="popup-section">
+        <div class="popup-section-title">Net Energy</div>
+        <div id="net-badge-container"></div>
+      </div>
+
+      <div class="popup-section" style="border-top:1px solid var(--border); margin-top:8px; padding-top:8px;">
+        <div style="font-family:var(--mono); font-size:10px; color:var(--muted); line-height:1.4;">
+          <div><span style="color:var(--accent)">Demo Playback Metadata</span></div>
+          <div>Req: <span id="pp-req-ts" style="color:var(--text)">—</span></div>
+          <div>Mat: <span id="pp-match-ts" style="color:var(--success)">—</span></div>
+          <div>Method: <span id="pp-lookup" style="color:var(--text)">—</span></div>
+        </div>
+      </div>
+
+      <div class="popup-coords" id="popup-coords">—</div>
+    </div><!-- /popup -->
+
+    <!-- Warning banner -->
+    <div id="warn-banner">
+      <!-- ⚠️ Some models not loaded — predictions may use fallback values -->
+    </div>
+
+    <!-- Tooltip -->
+    <div id="tooltip">
+      <div class="tt-bid" id="tt-bid"></div>
+      <div class="tt-type" id="tt-type"></div>
+      <div class="tt-row">
+        <span class="tt-label">Demand</span>
+        <span class="tt-val-demand" id="tt-demand">—</span>
+      </div>
+      <div class="tt-row">
+        <span class="tt-label">Solar</span>
+        <span class="tt-val-solar" id="tt-solar">—</span>
+      </div>
+    </div>
+
+    <!-- Status bar -->
+    <div id="status-bar">
+      <span id="status-mode">Mode: Energy Demand</span>
+      <span id="status-coords"></span>
+      <span id="status-brand">EnergyVision 3D · BDG2 Thesis Demo</span>
+    </div>
+
+  </div><!-- /main-content -->
+</div><!-- /app -->
+
+<script type="module">
+'use strict';
+
+// ════════════════════════════════════════════════════════════
+// CONSTANTS
+// ════════════════════════════════════════════════════════════
+const BACKEND  = 'http://localhost:8000';
+const TOP5     = ['Rat','Hog','Lamb','Fox','Bull'];
+
+const DEFAULT_WEATHER = {
+  airTemperature: 15, cloudCoverage: 3, dewTemperature: 10,
+  precipDepth1HR: 0, seaLvlPressure: 1013, windDirection: 180, windSpeed: 3
+};
+const DEFAULT_SOLAR = {
+  solar_ghi: 400, solar_dni: 300, solar_dhi: 100,
+  nsrdb_temperature: 15, nsrdb_wind_speed: 3, is_daytime: 1
+};
+
+const SUITABILITY_MAP = {
+  'Education':0.625,'Office':0.625,'Retail':0.625,'Healthcare':0.600,
+  'Lodging':0.500,'Warehouse':0.650,'Residential':0.250,'Other':0.400,
+  'Entertainment/public assembly':0.625,'Public services':0.625,
+  'Lodging/residential':0.375,'Parking':0.800,'Warehouse/storage':0.650,
+  'Manufacturing/industrial':0.650,'Services':0.625,'Technology/science':0.625,
+  'Food sales and service':0.625,'Utility':0.400,'Religious worship':0.300
+};
+
+const TYPE_COLORS = [
+  '#00c8b4','#f5a623','#3dffa0','#ff4d6a','#7b61ff','#00b4d8',
+  '#fb8500','#8338ec','#06d6a0','#ef476f','#ffd166','#118ab2',
+  '#b5179e','#4cc9f0','#90e0ef','#f77f00'
+];
+
+const COLOR_SCALES = {
+  demand:      [[13,59,142],[0,200,180],[61,255,160],[245,166,35],[255,77,106]],
+  solar:       [[10,26,74],[0,200,180],[255,215,0]],
+  net:         [[61,255,160],[80,100,120],[255,77,106]],
+  uncertainty: [[13,59,142],[245,166,35],[255,77,106]]
+};
+const LEGEND_CONFIG = {
+  demand:      { title:'Energy Demand (kWh)', grad:'linear-gradient(90deg,#0d3b8e,#00c8b4,#3dffa0,#f5a623,#ff4d6a)' },
+  solar:       { title:'Solar Output (kWh)',  grad:'linear-gradient(90deg,#0a1a4a,#00c8b4,#ffd700)' },
+  net:         { title:'Net Energy (kWh)',    grad:'linear-gradient(90deg,#3dffa0,#506478,#ff4d6a)' },
+  uncertainty: { title:'Uncertainty Width (kWh)', grad:'linear-gradient(90deg,#0d3b8e,#f5a623,#ff4d6a)' }
+};
+
+// ════════════════════════════════════════════════════════════
+// APP STATE
+// ════════════════════════════════════════════════════════════
+const state = {
+  buildings:    {},    // bid → metadata (includes footprint_coords from Python GIS)
+  predictions:  {},    // bid → prediction
+  entities:     {},    // bid → { main, cap, solar }
+  sites:        {},    // site_id → {lat, lng, building_count} — GIS centroids
+  currentMode:  'demand',
+  currentSite:  'Rat',           // default to first site (no 'all')
+  selectedBuilding: null,        // currently selected building_id for prediction
+  visibleTypes: new Set(),
+  showUncertainty: true,
+  showSolar:    true,
+  isDaytime:    true,
+  globalMin:    {},    // mode → min
+  globalMax:    {},    // mode → max
+  typeColors:   {},    // type → hex color
+  allTypes:     [],
+};
+
+// ════════════════════════════════════════════════════════════
+// UTILITIES
+// ════════════════════════════════════════════════════════════
+function fmtKwh(v) {
+  if (!isFinite(v)) return '—';
+  return v >= 1000 ? (v/1000).toFixed(2)+' MWh' : v.toFixed(1)+' kWh';
+}
+function fmtNum(v, dp=2) { return isFinite(v) ? v.toFixed(dp) : '—'; }
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function lerpColor(c1, c2, t) {
+  return [lerp(c1[0],c2[0],t), lerp(c1[1],c2[1],t), lerp(c1[2],c2[2],t)];
+}
+
+function interpolateColor(scale, value, min, max) {
+  const t = Math.max(0, Math.min(1, (value - min) / (max - min || 1)));
+  const n = scale.length - 1;
+  const i = Math.min(Math.floor(t * n), n - 1);
+  const frac = t * n - i;
+  const rgb = lerpColor(scale[i], scale[i + 1], frac);
+  return new Cesium.Color(rgb[0]/255, rgb[1]/255, rgb[2]/255, 0.92);
+}
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = (h * 16777619) >>> 0;
+  }
+  return h;
+}
+
+function seededRNG(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+// ════════════════════════════════════════════════════════════
+// CESIUM VIEWER
+// ════════════════════════════════════════════════════════════
+let viewer;
+
+function initViewer() {
+  Cesium.Ion.defaultAccessToken = '';
+
+  viewer = new Cesium.Viewer('cesium-container', {
+    baseLayerPicker:      false,
+    geocoder:             false,
+    homeButton:           false,
+    sceneModePicker:      false,
+    navigationHelpButton: false,
+    animation:            false,
+    timeline:             false,
+    fullscreenButton:     false,
+    vrButton:             false,
+    infoBox:              false,
+    selectionIndicator:   false,
+    requestRenderMode:    true,
+    maximumRenderTimeChange: Infinity,
+    skyBox:               false,
+    skyAtmosphere:        false,
+    scene3DOnly:          true,
+    terrainProvider:      new Cesium.EllipsoidTerrainProvider(),
+  });
+
+  // Replace imagery with CartoDB dark
+  viewer.imageryLayers.removeAll();
+  viewer.imageryLayers.addImageryProvider(
+    new Cesium.UrlTemplateImageryProvider({
+      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+      subdomains: ['a','b','c','d'],
+      maximumLevel: 19,
+      credit: '© OpenStreetMap contributors © CARTO',
+    })
+  );
+
+  viewer.scene.backgroundColor = new Cesium.Color(0.031, 0.051, 0.078, 1);
+  viewer.scene.globe.baseColor  = new Cesium.Color(0.031, 0.051, 0.078, 1);
+  viewer.scene.globe.showGroundAtmosphere = false;
+  try { viewer.scene.sun.show  = false; } catch {}
+  try { viewer.scene.moon.show = false; } catch {}
+
+  // Initial camera: world overview
+  viewer.camera.setView({
+    destination: Cesium.Cartesian3.fromDegrees(0, 20, 9000000),
+    orientation: { heading: 0, pitch: Cesium.Math.toRadians(-55), roll: 0 }
+  });
+
+  return viewer;
+}
+
+// ════════════════════════════════════════════════════════════
+// BUILDING GEOMETRY
+// ════════════════════════════════════════════════════════════
+function scatterPosition(siteLat, siteLng, buildingId) {
+  const rng = seededRNG(hashStr(buildingId + '_scatter'));
+  const r     = 0.003 + rng() * 0.012;  // 0.3–1.5km scatter radius (degrees)
+  const theta = rng() * 2 * Math.PI;
+  const cosLat = Math.cos(siteLat * Math.PI / 180);
+  return {
+    lat: siteLat + r * Math.cos(theta),
+    lng: siteLng + r * Math.sin(theta) / (cosLat || 1),
+  };
+}
+
+function computeFootprint(lat, lng, sqm, floors, buildingId) {
+  const rng       = seededRNG(hashStr(buildingId + '_fp'));
+  const aspect    = 0.6 + rng() * 1.2;
+  const rotation  = rng() * Math.PI / 2;
+  const floorArea = Math.max(30, (sqm || 100) / Math.max(1, floors || 1));
+  const w         = Math.sqrt(floorArea * aspect);   // metres
+  const d         = Math.sqrt(floorArea / aspect);
+
+  const mPerLat = 111000;
+  const mPerLng = 111000 * Math.cos(lat * Math.PI / 180);
+  const cosR = Math.cos(rotation), sinR = Math.sin(rotation);
+
+  const corners = [[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]];
+  return corners.map(([mx, my]) => {
+    const rx = mx*cosR - my*sinR;
+    const ry = mx*sinR + my*cosR;
+    return Cesium.Cartesian3.fromDegrees(lng + rx/mPerLng, lat + ry/mPerLat);
+  });
+}
+
+function shrinkPolygon(centerLat, centerLng, positions, factor) {
+  return positions.map(pos => {
+    const cart = Cesium.Cartographic.fromCartesian(pos);
+    const pLng = Cesium.Math.toDegrees(cart.longitude);
+    const pLat = Cesium.Math.toDegrees(cart.latitude);
+    return Cesium.Cartesian3.fromDegrees(
+      centerLng + (pLng - centerLng) * factor,
+      centerLat + (pLat - centerLat) * factor
+    );
+  });
+}
+
+// ════════════════════════════════════════════════════════════
+// COLOR LOGIC
+// ════════════════════════════════════════════════════════════
+function getColorValue(bid) {
+  const pred = state.predictions[bid];
+  if (!pred) return 0;
+  const mode = state.currentMode;
+  if (mode === 'demand')      return pred.demand_prediction  || 0;
+  if (mode === 'solar')       return pred.solar_prediction   || 0;
+  if (mode === 'net')         return (pred.demand_prediction || 0) - (pred.solar_prediction || 0);
+  if (mode === 'uncertainty') return pred.uncertainty_width  || 0;
+  return 0;
+}
+
+function computeGlobalRange() {
+  const vals = Object.keys(state.predictions)
+    .filter(bid => isVisible(bid))
+    .map(bid => getColorValue(bid))
+    .filter(isFinite);
+  return {
+    min: vals.length ? Math.min(...vals) : 0,
+    max: vals.length ? Math.max(...vals) : 1,
+  };
+}
+
+function getBuildingColor(bid) {
+  const val = getColorValue(bid);
+  const { min, max } = state.globalMin[state.currentMode] !== undefined
+    ? { min: state.globalMin[state.currentMode], max: state.globalMax[state.currentMode] }
+    : computeGlobalRange();
+  return interpolateColor(COLOR_SCALES[state.currentMode], val, min, max);
+}
+
+function refreshGlobalRange() {
+  const { min, max } = computeGlobalRange();
+  state.globalMin[state.currentMode] = min;
+  state.globalMax[state.currentMode] = max;
+  updateLegend(min, max);
+}
+
+// ════════════════════════════════════════════════════════════
+// ENTITY CREATION
+// ════════════════════════════════════════════════════════════
+/**
+ * Convert [[lng,lat], ...] from backend GIS into Cesium Cartesian3 array.
+ * These coordinates come from PyProj UTM → WGS84 reprojection in gis_utils.py.
+ */
+function footprintToCartesian(coords) {
+  return coords.map(([lo, la]) => Cesium.Cartesian3.fromDegrees(lo, la));
+}
+
+function createBuildingEntities(building, predictions) {
+  const bid    = building.building_id;
+  const sqm    = building.sqm || 100;
+  const floors = building.numberoffloors || 3;
+  const height = Math.max(1, floors) * 3.5;
+  const suit   = building.suitability ?? SUITABILITY_MAP[building.primaryspaceusage] ?? 0.5;
+
+  // ── Footprint resolution ──────────────────────────────────────────────────
+  // Priority: use Python GIS pre-computed footprints (from gis_utils.py via
+  // PyProj + Shapely) when available. Fall back to JS computation only when
+  // backend footprint_coords is empty (e.g. backend offline / GIS step failed).
+  let footprint, solarFP, bLat, bLng;
+
+  const hasFP = building.footprint_coords && building.footprint_coords.length >= 3;
+  const hasSFP = building.solar_footprint && building.solar_footprint.length >= 3;
+
+  if (hasFP) {
+    // ✅ Use Python GIS footprints — lat/lng already scattered by gis_utils
+    bLat     = building.lat;
+    bLng     = building.lng;
+    footprint = footprintToCartesian(building.footprint_coords);
+    solarFP   = hasSFP
+      ? footprintToCartesian(building.solar_footprint)
+      : shrinkPolygon(bLat, bLng, footprint, Math.sqrt(suit));
+  } else {
+    // ⚠️  Fallback: compute scatter + footprint in JS (backend GIS unavailable)
+    const siteLat = building.site_lat ?? building.lat;
+    const siteLng = building.site_lng ?? building.lng;
+    const pos  = scatterPosition(siteLat, siteLng, bid);
+    bLat       = pos.lat;
+    bLng       = pos.lng;
+    footprint  = computeFootprint(bLat, bLng, sqm, floors, bid);
+    solarFP    = shrinkPolygon(bLat, bLng, footprint, Math.sqrt(suit));
+  }
+
+  const uncWidth = predictions?.uncertainty_width ?? 10;
+  const capH     = Math.max(2, uncWidth * 0.02);
+  const color    = getBuildingColor(bid);
+
+  // 1. Main extruded building body
+  const mainEnt = viewer.entities.add({
+    id: `bld_main_${bid}`,
+    polygon: {
+      hierarchy:      new Cesium.PolygonHierarchy(footprint),
+      height:         0,
+      extrudedHeight: height,
+      material:       new Cesium.ColorMaterialProperty(color),
+      outline:        false,
+    },
+  });
+  mainEnt._buildingData   = building;
+  mainEnt._predictionData = predictions;
+
+  // 2. Uncertainty cap (amber translucent slab on top of building)
+  const capEnt = viewer.entities.add({
+    id: `bld_cap_${bid}`,
+    polygon: {
+      hierarchy:      new Cesium.PolygonHierarchy(footprint),
+      height:         height,
+      extrudedHeight: height + capH,
+      material:       new Cesium.ColorMaterialProperty(
+                        new Cesium.Color(245/255, 166/255, 35/255, 0.18)),
+      show:           state.showUncertainty,
+    },
+  });
+
+  // 3. Solar PV rooftop overlay (green, shrunk by suitability factor)
+  const solarEnt = viewer.entities.add({
+    id: `bld_solar_${bid}`,
+    polygon: {
+      hierarchy:      new Cesium.PolygonHierarchy(solarFP),
+      height:         height + 0.3,
+      extrudedHeight: height + 1.0,
+      material:       new Cesium.ColorMaterialProperty(
+                        new Cesium.Color(61/255, 255/255, 160/255, 0.55)),
+      show:           state.showSolar,
+    },
+  });
+
+  state.entities[bid] = { main: mainEnt, cap: capEnt, solar: solarEnt };
+}
+
+function createAllEntities() {
+  viewer.entities.removeAll();
+  state.entities = {};
+  refreshGlobalRange();
+
+  const bids = Object.keys(state.buildings).filter(bid => isVisible(bid));
+  for (const bid of bids) {
+    createBuildingEntities(state.buildings[bid], state.predictions[bid] || null);
+  }
+  viewer.scene.requestRender();
+}
+
+function updateBuildingColors() {
+  refreshGlobalRange();
+  for (const bid in state.entities) {
+    const ent = state.entities[bid];
+    if (!ent?.main?.polygon) continue;
+    const color = getBuildingColor(bid);
+    ent.main.polygon.material = new Cesium.ColorMaterialProperty(color);
+  }
+  viewer.scene.requestRender();
+}
+
+// ════════════════════════════════════════════════════════════
+// VISIBILITY
+// ════════════════════════════════════════════════════════════
+function isVisible(bid) {
+  const b = state.buildings[bid];
+  if (!b) return false;
+  if (b.site_id !== state.currentSite) return false;
+  return true;
+}
+
+function applyVisibility() {
+  let visible = 0;
+  for (const bid in state.entities) {
+    const show = isVisible(bid);
+    const ent  = state.entities[bid];
+    if (ent?.main?.polygon)  ent.main.show  = show;
+    if (ent?.cap?.polygon)   ent.cap.show   = show && state.showUncertainty;
+    if (ent?.solar?.polygon) ent.solar.show = show && state.showSolar;
+    if (show) visible++;
+  }
+  document.getElementById('chip-visible').textContent = `VISIBLE ${visible}`;
+  viewer.scene.requestRender();
+}
+
+// ════════════════════════════════════════════════════════════
+// API CALLS
+// ════════════════════════════════════════════════════════════
+async function apiFetch(url, options = {}) {
+  const res = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+async function loadHealth() {
+  try {
+    const h = await apiFetch(`${BACKEND}/health`);
+    if (!h.models_loaded) {
+      document.getElementById('warn-banner').classList.add('show');
+    }
+  } catch { document.getElementById('warn-banner').classList.add('show'); }
+}
+
+async function loadBuildings() {
+  const data = await apiFetch(`${BACKEND}/api/buildings`);
+
+  // Store sites registry (GIS centroids from Python GeoPandas unary_union.centroid)
+  state.sites = {};
+  for (const s of (data.sites || [])) {
+    state.sites[s.site_id] = s;
+  }
+
+  // Store building registry (includes Python GIS footprint_coords + solar_footprint)
+  state.buildings = {};
+  for (const b of data.buildings) {
+    state.buildings[b.building_id] = b;
+  }
+
+  const fpCount = data.buildings.filter(b => b.footprint_coords?.length >= 3).length;
+  console.info(
+    `[EnergyVision] Loaded ${data.buildings.length} buildings, ` +
+    `${fpCount} with GIS footprints, ` +
+    `${Object.keys(state.sites).length} sites`
+  );
+  document.getElementById('chip-buildings').textContent =
+    `BUILDINGS ${Object.keys(state.buildings).length}`;
+  return data;
+}
+
+function readWeather() {
+  return {
+    airTemperature: +document.getElementById('w-temp').value    || 15,
+    cloudCoverage:  +document.getElementById('w-cloud').value   || 3,
+    dewTemperature: +document.getElementById('w-dew').value     || 10,
+    windSpeed:      +document.getElementById('w-wind').value    || 3,
+    windDirection:  +document.getElementById('w-wdir').value    || 180,
+    precipDepth1HR: +document.getElementById('w-precip').value  || 0,
+    seaLvlPressure: +document.getElementById('w-pressure').value|| 1013,
+  };
+}
+
+function readSolarWeather() {
+  return {
+    solar_ghi:         +document.getElementById('s-ghi').value  || 400,
+    solar_dni:         +document.getElementById('s-dni').value  || 300,
+    solar_dhi:         +document.getElementById('s-dhi').value  || 100,
+    nsrdb_temperature: +document.getElementById('s-temp').value || 15,
+    nsrdb_wind_speed:  +document.getElementById('s-wind').value || 3,
+    is_daytime:        state.isDaytime ? 1 : 0,
+  };
+}
+
+function readTimestamp() {
+  const hour  = parseInt(document.getElementById('t-hour').value)  || 0;
+  const day   = parseInt(document.getElementById('t-day').value)   || 15;
+  const month = parseInt(document.getElementById('t-month').value) || 6;
+  const year  = parseInt(document.getElementById('t-year').value)  || 2016;
+  // Build ISO timestamp (UTC)
+  const d = new Date(Date.UTC(year, month - 1, Math.min(day, 28), hour, 0, 0));
+  return d.toISOString();
+}
+
+async function runBatchForSite(siteId, weather, solarWeather, timestamp) {
+  const results = await apiFetch(`${BACKEND}/api/predict/batch`, {
+    method: 'POST',
+    body: JSON.stringify({ site_id: siteId, timestamp, weather, solar_weather: solarWeather }),
+  });
+  for (const r of results) {
+    state.predictions[r.building_id] = r;
+  }
+}
+
+async function runAllSitePredictions(weather, solarWeather, timestamp) {
+  const sites = state.currentSite === 'all' ? TOP5 : [state.currentSite];
+  await Promise.all(sites.map(sid =>
+    runBatchForSite(sid, weather, solarWeather, timestamp).catch(e =>
+      console.warn(`Batch failed for ${sid}:`, e)
+    )
+  ));
+}
+
+// ════════════════════════════════════════════════════════════
+// LEGEND & STATS
+// ════════════════════════════════════════════════════════════
+function updateLegend(min, max) {
+  document.getElementById('status-mode').textContent  =
+    `Mode: ${ {demand:'Energy Demand',solar:'Solar Output',net:'Net Energy',uncertainty:'Uncertainty ± CI'}[state.currentMode] }`;
+}
+
+// ════════════════════════════════════════════════════════════
+// BUILDING SELECTOR
+// ════════════════════════════════════════════════════════════
+function populateBuildingSelector() {
+  const sel = document.getElementById('building-select');
+  sel.innerHTML = '<option value="">— Select a building —</option>';
+
+  // Get buildings for the current site
+  const siteBuildings = Object.values(state.buildings)
+    .filter(b => b.site_id === state.currentSite)
+    .sort((a, b) => (a.primaryspaceusage || '').localeCompare(b.primaryspaceusage || ''));
+
+  for (const b of siteBuildings) {
+    const opt = document.createElement('option');
+    opt.value = b.building_id;
+    const type = b.primaryspaceusage || 'Other';
+    opt.textContent = `${b.building_id} — ${type}`;
+    sel.appendChild(opt);
+  }
+
+  // Reset metadata and results
+  document.getElementById('building-meta').classList.remove('show');
+  document.getElementById('results-panel').classList.remove('show');
+  state.selectedBuilding = null;
+}
+
+function showBuildingMeta(bid) {
+  const b = state.buildings[bid];
+  if (!b) {
+    document.getElementById('building-meta').classList.remove('show');
+    return;
+  }
+  document.getElementById('bm-type').textContent   = b.primaryspaceusage || '—';
+  document.getElementById('bm-sqm').textContent    = `${Math.round(b.sqm || 0)} m²`;
+  document.getElementById('bm-floors').textContent = Math.round(b.numberoffloors || 0);
+  document.getElementById('bm-year').textContent   = b.yearbuilt ? Math.round(b.yearbuilt) : '—';
+  document.getElementById('building-meta').classList.add('show');
+}
+
+function populateResultsPanel(demandResult, solarResult) {
+  const panel = document.getElementById('results-panel');
+
+  // Energy demand
+  document.getElementById('res-demand').textContent = fmtKwh(demandResult.demand_prediction);
+  document.getElementById('res-ann').textContent    = fmtKwh(demandResult.ann_prediction);
+  document.getElementById('res-xgb').textContent    = fmtKwh(demandResult.xgb_prediction);
+
+  // Solar
+  document.getElementById('res-solar').textContent  = fmtKwh(solarResult.solar_prediction);
+
+  // Uncertainty
+  const lower = demandResult.bayes_lower || 0;
+  const upper = demandResult.bayes_upper || 0;
+  const width = demandResult.uncertainty_width || 0;
+  document.getElementById('res-unc-range').textContent = `${fmtKwh(lower)} — ${fmtKwh(upper)}`;
+  document.getElementById('res-unc-lower').textContent = fmtKwh(lower);
+  document.getElementById('res-unc-upper').textContent = fmtKwh(upper);
+  document.getElementById('res-unc-width').textContent = `± ${fmtKwh(width / 2)}`;
+
+  // Uncertainty bar fill
+  const range = upper - lower || 1;
+  const fillWidth = Math.min(100, Math.max(10, (range / (upper * 1.2 || 1)) * 100));
+  const fillLeft  = Math.max(0, (100 - fillWidth) / 2);
+  document.getElementById('res-unc-fill').style.left  = `${fillLeft}%`;
+  document.getElementById('res-unc-fill').style.width = `${fillWidth}%`;
+
+  const demand = demandResult.demand_prediction || 0;
+  const solar  = solarResult.solar_prediction || 0;
+  const net    = demand - solar;
+  const nbEl   = document.getElementById('res-net-badge');
+  if (net <= 0) {
+    nbEl.innerHTML = `<span class="net-result-badge surplus">⚡ Surplus ${fmtKwh(Math.abs(net))}</span>`;
+  } else {
+    nbEl.innerHTML = `<span class="net-result-badge consumer">🔴 Consumer ${fmtKwh(net)}</span>`;
+  }
+
+  // Also store combined prediction for globe coloring
+  const bid = demandResult.building_id;
+  state.predictions[bid] = {
+    ...demandResult,
+    solar_prediction: solarResult.solar_prediction,
+    covered_roof_area_m2: solarResult.covered_roof_area_m2,
+    suitability: solarResult.suitability,
+  };
+
+  panel.classList.remove('show');
+  // Force reflow for animation restart
+  void panel.offsetWidth;
+  panel.classList.add('show');
+}
+
+function initAllTypes() {
+  // Collect all building types and make them all visible
+  for (const b of Object.values(state.buildings)) {
+    const t = b.primaryspaceusage || 'Other';
+    state.visibleTypes.add(t);
+    if (!state.typeColors[t]) {
+      state.typeColors[t] = TYPE_COLORS[state.allTypes.length % TYPE_COLORS.length];
+      state.allTypes.push(t);
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+// POPUP
+// ════════════════════════════════════════════════════════════
+function showPopup(bid) {
+  const b = state.buildings[bid];
+  const p = state.predictions[bid] || {};
+  if (!b) return;
+
+  const floors = b.numberoffloors || 3;
+  const height = Math.round(floors * 3.5);
+  const suit   = SUITABILITY_MAP[b.primaryspaceusage] ?? 0.5;
+  const roofArea = b.sqm || 0;
+  const pvArea   = p.covered_roof_area_m2 ?? Math.round(roofArea * suit);
+
+  document.getElementById('popup-bid').textContent   = bid;
+  document.getElementById('popup-type').textContent  = b.primaryspaceusage || '—';
+  document.getElementById('popup-site').textContent  = b.site_id || '—';
+  document.getElementById('pf-height').textContent   = `${height} m`;
+  document.getElementById('pf-floors').textContent   = floors;
+  document.getElementById('pf-roof').textContent     = `${Math.round(roofArea)} m²`;
+  document.getElementById('pf-year').textContent     = b.yearbuilt ? Math.round(b.yearbuilt) : '—';
+  document.getElementById('pf-pv').textContent       = `${Math.round(pvArea)} m²`;
+  document.getElementById('pf-suit').textContent     = `${Math.round(suit * 100)} %`;
+
+  document.getElementById('pp-ann').textContent     = fmtKwh(p.ann_prediction);
+  document.getElementById('pp-xgb').textContent     = fmtKwh(p.xgb_prediction);
+  document.getElementById('pp-demand').textContent  = fmtKwh(p.demand_prediction);
+  document.getElementById('pp-solar').textContent   = fmtKwh(p.solar_prediction);
+
+  if (p.requested_timestamp) {
+    document.getElementById('pp-req-ts').textContent = p.requested_timestamp.replace('T', ' ').substring(0, 16);
+    document.getElementById('pp-match-ts').textContent = (p.matched_timestamp || '').replace('T', ' ').substring(0, 16) || '—';
+    document.getElementById('pp-lookup').textContent = (p.lookup_method || '') + ' (' + (p.source || '') + ')';
+  }
+
+  // Uncertainty bar
+  const lower   = p.bayes_lower    || 0;
+  const upper   = p.bayes_upper    || 0;
+  const demand  = p.demand_prediction || 0;
+  const range   = upper - lower || 1;
+  const total   = range * 1.4;
+  const fillL   = ((lower - (lower - total*0.2)) / total) * 100;
+  const fillW   = (range / total) * 100;
+  const pointL  = ((demand - (lower - total*0.2)) / total) * 100;
+
+  document.getElementById('unc-fill').style.left  = `${fillL}%`;
+  document.getElementById('unc-fill').style.width = `${Math.max(5, fillW)}%`;
+  document.getElementById('unc-point').style.left = `${Math.max(2, Math.min(98, pointL))}%`;
+  document.getElementById('unc-lower').textContent = fmtKwh(lower);
+  document.getElementById('unc-upper').textContent = fmtKwh(upper);
+  document.getElementById('unc-width').textContent = `± ${fmtKwh((upper-lower)/2)}`;
+
+  // Net badge
+  const net = (p.demand_prediction||0) - (p.solar_prediction||0);
+  const nbEl = document.getElementById('net-badge-container');
+  if (net <= 0) {
+    nbEl.innerHTML = `<span class="net-badge surplus">⚡ Net Surplus ${fmtKwh(Math.abs(net))}</span>`;
+  } else {
+    nbEl.innerHTML = `<span class="net-badge consumer">🔴 Net Consumer ${fmtKwh(net)}</span>`;
+  }
+
+  document.getElementById('popup-coords').textContent =
+    `${(b.lat||0).toFixed(6)}°N, ${(b.lng||0).toFixed(6)}°E`;
+
+  document.getElementById('popup-panel').classList.add('open');
+}
+
+function closePopup() {
+  document.getElementById('popup-panel').classList.remove('open');
+}
+
+// ════════════════════════════════════════════════════════════
+// TOOLTIP
+// ════════════════════════════════════════════════════════════
+function showTooltip(bid, screenPos) {
+  const b = state.buildings[bid];
+  const p = state.predictions[bid] || {};
+  if (!b) return;
+
+  const el = document.getElementById('tooltip');
+  document.getElementById('tt-bid').textContent    = bid;
+  document.getElementById('tt-type').textContent   = b.primaryspaceusage || '—';
+  document.getElementById('tt-demand').textContent = fmtKwh(p.demand_prediction);
+  document.getElementById('tt-solar').textContent  = fmtKwh(p.solar_prediction);
+
+  const x = screenPos.x + 16, y = screenPos.y - 10;
+  el.style.left = `${x}px`;
+  el.style.top  = `${y}px`;
+  el.classList.add('visible');
+}
+
+function hideTooltip() {
+  document.getElementById('tooltip').classList.remove('visible');
+}
+
+// ════════════════════════════════════════════════════════════
+// CAMERA
+// ════════════════════════════════════════════════════════════
+function flyToSite(siteId) {
+  // Prefer GIS centroid from site_registry (GeoPandas unary_union.centroid)
+  let lat, lng;
+  if (state.sites[siteId]) {
+    lat = state.sites[siteId].lat;
+    lng = state.sites[siteId].lng;
+  } else {
+    // Fallback: mean of building positions in this site
+    const blds = Object.values(state.buildings).filter(b => b.site_id === siteId);
+    if (!blds.length) return;
+    lat = blds.reduce((s, b) => s + b.lat, 0) / blds.length;
+    lng = blds.reduce((s, b) => s + b.lng, 0) / blds.length;
+  }
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(lng, lat, 1800),
+    orientation: { heading: 0, pitch: Cesium.Math.toRadians(-40), roll: 0 },
+    duration: 2,
+  });
+}
+
+function flyToBuilding(bid) {
+  const b = state.buildings[bid];
+  if (!b) return;
+  const { lat, lng } = b;
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(lng, lat, 900),
+    orientation: { heading: 0, pitch: Cesium.Math.toRadians(-38), roll: 0 },
+    duration: 1.5,
+  });
+}
+
+// ════════════════════════════════════════════════════════════
+// CESIUM INTERACTION HANDLERS
+// ════════════════════════════════════════════════════════════
+function setupCesiumHandlers() {
+  const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+
+  // Click
+  handler.setInputAction(evt => {
+    const picked = viewer.scene.pick(evt.position);
+    if (Cesium.defined(picked) && picked.id) {
+      const eid = picked.id.id || '';
+      if (eid.startsWith('bld_main_')) {
+        const bid = eid.replace('bld_main_', '');
+        showPopup(bid);
+        flyToBuilding(bid);
+        return;
+      }
+    }
+    closePopup();
+  }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+  // Hover
+  let lastHover = null;
+  handler.setInputAction(evt => {
+    const pos    = evt.endPosition;
+    const picked = viewer.scene.pick(pos);
+
+    if (Cesium.defined(picked) && picked.id) {
+      const eid = picked.id.id || '';
+      if (eid.startsWith('bld_main_')) {
+        const bid = eid.replace('bld_main_', '');
+        if (bid !== lastHover) {
+          lastHover = bid;
+          showTooltip(bid, pos);
+          const b = state.buildings[bid];
+          if (b) {
+            document.getElementById('status-coords').textContent =
+              `${b.site_id} · ${(b.lat||0).toFixed(4)}°N ${(b.lng||0).toFixed(4)}°E`;
+          }
+        }
+        return;
+      }
+    }
+    if (lastHover) { lastHover = null; hideTooltip(); }
+  }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+}
+
+// ════════════════════════════════════════════════════════════
+// SIDEBAR EVENT HANDLERS
+// ════════════════════════════════════════════════════════════
+function setupSidebarHandlers() {
+
+
+  // Site filter — repopulate building list, fly to site
+  document.getElementById('site-select').addEventListener('change', e => {
+    state.currentSite = e.target.value;
+    populateBuildingSelector();
+    applyVisibility();
+    flyToSite(state.currentSite);
+  });
+
+  // Building selector — show metadata, fly to building
+  document.getElementById('building-select').addEventListener('change', e => {
+    const bid = e.target.value;
+    state.selectedBuilding = bid || null;
+    if (bid) {
+      showBuildingMeta(bid);
+      flyToBuilding(bid);
+    } else {
+      document.getElementById('building-meta').classList.remove('show');
+    }
+    // Hide previous results when building changes
+    document.getElementById('results-panel').classList.remove('show');
+  });
+
+  // Weather collapsible
+  document.getElementById('weather-toggle').addEventListener('click', () => {
+    const content = document.getElementById('weather-content');
+    const icon    = document.getElementById('weather-icon');
+    const isOpen  = !content.classList.contains('collapsed');
+    content.classList.toggle('collapsed', isOpen);
+    document.getElementById('weather-section').classList.toggle('collapsed', isOpen);
+  });
+
+  // Daytime toggle
+  document.getElementById('daytime-toggle').addEventListener('click', () => {
+    state.isDaytime = !state.isDaytime;
+    document.getElementById('is-daytime-val').textContent = state.isDaytime ? 'YES' : 'NO';
+  });
+
+  // Run prediction button
+  document.getElementById('run-btn').addEventListener('click', runPredictions);
+
+  // Popup close
+  document.getElementById('popup-close').addEventListener('click', closePopup);
+}
+
+async function runPredictions() {
+  const btn = document.getElementById('run-btn');
+  const txt = document.getElementById('run-btn-text');
+
+  // Validate building selection
+  const bid = state.selectedBuilding || document.getElementById('building-select').value;
+  if (!bid) {
+    alert('Please select a building first.');
+    return;
+  }
+
+  btn.classList.add('loading');
+  txt.textContent = 'Running…';
+
+  try {
+    const weather      = readWeather();
+    const solarWeather = readSolarWeather();
+    const timestamp    = readTimestamp();
+
+    // Run single-building demand prediction
+    const demandResult = await apiFetch(`${BACKEND}/api/predict/demand`, {
+      method: 'POST',
+      body: JSON.stringify({ building_id: bid, timestamp, weather }),
+    });
+
+    // Run single-building solar prediction
+    const solarResult = await apiFetch(`${BACKEND}/api/predict/solar`, {
+      method: 'POST',
+      body: JSON.stringify({ building_id: bid, timestamp, weather, solar_weather: solarWeather }),
+    });
+
+    // Populate results panel
+    populateResultsPanel(demandResult, solarResult);
+
+    // Update globe color for this building
+    updateBuildingColors();
+
+  } catch (err) {
+    console.error('Prediction error:', err);
+    alert(`Prediction failed: ${err.message}`);
+  } finally {
+    btn.classList.remove('loading');
+    txt.textContent = '▶ Run Prediction';
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+// LOADING SCREEN PROGRESS
+// ════════════════════════════════════════════════════════════
+function setProgress(pct, msg) {
+  document.getElementById('loading-bar').style.width = `${pct}%`;
+  document.getElementById('loading-msg').textContent = msg;
+}
+
+function dismissLoadingScreen() {
+  const ls = document.getElementById('loading-screen');
+  ls.classList.add('fade-out');
+  setTimeout(() => ls.remove(), 700);
+}
+
+// ════════════════════════════════════════════════════════════
+// MAIN INIT
+// ════════════════════════════════════════════════════════════
+async function init() {
+  // Populate hour dropdown (0-23)
+  const hourSel = document.getElementById('t-hour');
+  for (let h = 0; h <= 23; h++) {
+    const opt = document.createElement('option');
+    opt.value = h;
+    opt.textContent = `${String(h).padStart(2,'0')}:00`;
+    if (h === 14) opt.selected = true;
+    hourSel.appendChild(opt);
+  }
+
+  setProgress(5, 'Initialising 3D viewer…');
+  initViewer();
+  setupCesiumHandlers();
+
+  setProgress(15, 'Checking backend health…');
+  await loadHealth();
+
+  setProgress(25, 'Loading building registry…');
+  let buildingData;
+  try {
+    buildingData = await loadBuildings();
+  } catch (err) {
+    setProgress(30, 'Backend unavailable — using demo mode');
+    console.warn('Backend not available:', err);
+    await new Promise(r => setTimeout(r, 800));
+    initAllTypes();
+    createAllEntities();
+    dismissLoadingScreen();
+    setupSidebarHandlers();
+    return;
+  }
+
+  initAllTypes();
+
+  setProgress(40, 'Running initial predictions…');
+  const timestamp = readTimestamp();
+  const total = TOP5.length;
+  let done = 0;
+
+  await Promise.all(TOP5.map(async sid => {
+    try {
+      await runBatchForSite(sid, DEFAULT_WEATHER, DEFAULT_SOLAR, timestamp);
+    } catch (e) {
+      console.warn(`Batch prediction failed for ${sid}:`, e);
+    }
+    done++;
+    setProgress(40 + Math.round((done/total) * 40), `Loaded ${sid} predictions…`);
+  }));
+
+  setProgress(82, 'Creating 3D building entities…');
+  createAllEntities();
+
+  // Set default site and populate building selector
+  state.currentSite = 'Rat';
+  populateBuildingSelector();
+  applyVisibility();
+
+  setProgress(100, 'Ready!');
+  await new Promise(r => setTimeout(r, 400));
+
+  dismissLoadingScreen();
+  setupSidebarHandlers();
+
+  // Fly to the default site
+  setTimeout(() => {
+    flyToSite(state.currentSite);
+  }, 1000);
+}
+
+init().catch(err => {
+  console.error('Init failed:', err);
+  document.getElementById('loading-msg').textContent = 'Error: ' + err.message;
+});
+</script>
+</body>
+</html>
